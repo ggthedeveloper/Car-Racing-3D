@@ -125,5 +125,10 @@ npm test
 
 ---
 
+## Author
+Gaurav Gautam
+
+---
+
 ## 📄 License
 This project is licensed under the MIT License.
