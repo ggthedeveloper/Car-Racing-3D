@@ -8,6 +8,7 @@ export class WeatherManager {
     this.surfaceFriction = 1.0;
 
     this.lightningTimer = 0;
+    this.lightningFlashTimer = 0;
     this.isLightningActive = false;
     this.lightningFlashLight = new THREE.DirectionalLight(0xdbeafe, 0);
     this.lightningFlashLight.position.set(0, 100, 0);
@@ -70,27 +71,31 @@ export class WeatherManager {
 
   update(dt) {
     if (this.currentMode === 'STORM') {
-      this.lightningTimer += dt;
-      if (this.lightningTimer > 4.5 + Math.random() * 5.0) {
-        // Trigger lightning flash
-        this.isLightningActive = true;
-        this.lightningFlashLight.intensity = 4.5;
-        this.lightningTimer = 0;
-
-        setTimeout(() => {
+      if (this.isLightningActive) {
+        this.lightningFlashTimer += dt;
+        if (this.lightningFlashTimer < 0.09) {
+          this.lightningFlashLight.intensity = 4.5;
+        } else if (this.lightningFlashTimer < 0.17) {
           this.lightningFlashLight.intensity = 0;
-          setTimeout(() => {
-            // Secondary double flash
-            this.lightningFlashLight.intensity = 3.0;
-            setTimeout(() => {
-              this.lightningFlashLight.intensity = 0;
-              this.isLightningActive = false;
-            }, 60);
-          }, 80);
-        }, 90);
+        } else if (this.lightningFlashTimer < 0.23) {
+          this.lightningFlashLight.intensity = 3.0;
+        } else {
+          this.lightningFlashLight.intensity = 0;
+          this.isLightningActive = false;
+          this.lightningFlashTimer = 0;
+        }
+      } else {
+        this.lightningTimer += dt;
+        if (this.lightningTimer > 4.5 + Math.random() * 5.0) {
+          this.isLightningActive = true;
+          this.lightningFlashTimer = 0;
+          this.lightningTimer = 0;
+        }
       }
     } else {
       this.lightningFlashLight.intensity = 0;
+      this.isLightningActive = false;
+      this.lightningFlashTimer = 0;
     }
   }
 }

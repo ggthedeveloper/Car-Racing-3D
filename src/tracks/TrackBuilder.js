@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { sampleTrackCurve } from '../utils/math.js';
+import { createRoadPBRMaps, createTerrainPBRMaps } from '../effects/MaterialMaps.js';
 
 export class TrackBuilder {
   /**
@@ -20,12 +21,18 @@ export class TrackBuilder {
     const halfWidth = roadWidth * 0.5;
 
     // --- 1. ROAD MESH & MATERIALS ---
-    // Procedural asphalt canvas texture for realistic road surface with dashed lines and edge lines
+    // Procedural asphalt canvas texture + PBR roughness, AO, and displacement maps
     const roadTexture = TrackBuilder.createRoadTexture();
+    const { roughnessMap: roadRoughnessMap, aoMap: roadAoMap, displacementMap: roadDispMap } = createRoadPBRMaps();
     const roadMaterial = new THREE.MeshStandardMaterial({
       map: roadTexture,
+      roughnessMap: roadRoughnessMap,
+      aoMap: roadAoMap,
+      aoMapIntensity: 0.75,
+      displacementMap: roadDispMap,
+      displacementScale: 0.03,
       roughness: 0.85,
-      metalness: 0.12
+      metalness: 0.14
     });
 
     const roadGeo = new THREE.BufferGeometry();
@@ -43,7 +50,7 @@ export class TrackBuilder {
       vertices.push(leftPt.x, leftPt.y + 0.02, leftPt.z);
       vertices.push(rightPt.x, rightPt.y + 0.02, rightPt.z);
 
-      const v = (s.distance / 12.0) % 1.0;
+      const v = s.distance / 12.0;
       uvs.push(0, v);
       uvs.push(1, v);
 
@@ -70,13 +77,44 @@ export class TrackBuilder {
     }
 
     roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-    roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    const uvAttr = new THREE.Float32BufferAttribute(uvs, 2);
+    roadGeo.setAttribute('uv', uvAttr);
+    roadGeo.setAttribute('uv1', uvAttr);
     roadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     roadGeo.setIndex(indices);
 
     const roadMesh = new THREE.Mesh(roadGeo, roadMaterial);
     roadMesh.receiveShadow = true;
     root.add(roadMesh);
+
+    // Subdivided Terrain Floor with Displacement, Roughness & AO maps
+    const terrainMaps = createTerrainPBRMaps();
+    const terrainColorMap = {
+      desert: 0x926c44,
+      coastal: 0x1e3a4c,
+      mountain: 0x1f3528,
+      forest: 0x193122,
+      tokyo: 0x111827,
+      city: 0x17202e,
+    };
+    const terrainGeo = new THREE.PlaneGeometry(2400, 2400, 80, 80);
+    terrainGeo.rotateX(-Math.PI / 2);
+    terrainGeo.setAttribute('uv1', terrainGeo.attributes.uv);
+    const terrainMat = new THREE.MeshStandardMaterial({
+      color: terrainColorMap[trackDef.theme] || 0x17202e,
+      displacementMap: terrainMaps.displacementMap,
+      displacementScale: trackDef.theme === 'mountain' ? 4.5 : 1.6,
+      displacementBias: -0.6,
+      roughnessMap: terrainMaps.roughnessMap,
+      aoMap: terrainMaps.aoMap,
+      aoMapIntensity: 0.7,
+      roughness: 0.92,
+      metalness: 0.05,
+    });
+    const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+    terrainMesh.position.y = -0.95;
+    terrainMesh.receiveShadow = true;
+    root.add(terrainMesh);
 
     // --- 2. CURBS / RUMBLE STRIPS (Red & White alternating) ---
     TrackBuilder.buildCurbs(root, samples, halfWidth);

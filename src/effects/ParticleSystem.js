@@ -80,6 +80,26 @@ export class ParticleSystem {
     this.rainPoints = new THREE.Points(rainGeo, this.rainMat);
     this.rainPoints.visible = false;
     this.scene.add(this.rainPoints);
+
+    // 5. Atmospheric Floating Motes / Speed Embers Volume
+    this.moteCount = 260;
+    const moteGeo = new THREE.BufferGeometry();
+    const motePos = new Float32Array(this.moteCount * 3);
+    for (let i = 0; i < this.moteCount; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * 48;
+      motePos[i * 3 + 1] = 0.3 + Math.random() * 10;
+      motePos[i * 3 + 2] = (Math.random() - 0.5) * 48;
+    }
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    this.moteMat = new THREE.PointsMaterial({
+      color: 0xfef3c7,
+      size: 0.08,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    });
+    this.motePoints = new THREE.Points(moteGeo, this.moteMat);
+    this.scene.add(this.motePoints);
   }
 
   emitTireSmoke(position, velocity, intensity = 1.0, surfaceType = 'smoke') {
@@ -214,5 +234,25 @@ export class ParticleSystem {
     } else {
       this.rainPoints.visible = false;
     }
+
+    // 4. Drift Atmospheric Motes around Camera
+    if (cameraPosition && this.motePoints) {
+      this.motePoints.position.set(cameraPosition.x, 0, cameraPosition.z);
+      this.motePoints.rotation.y += dt * 0.04;
+    }
+  }
+
+  dispose() {
+    this.smokeGeo?.dispose();
+    this.smokeMat?.dispose();
+    this.smokeParticles.forEach((p) => p.mesh.material?.dispose());
+    this.flameGeo?.dispose();
+    this.flameMat?.dispose();
+    this.sparkGeo?.dispose();
+    this.sparkMat?.dispose();
+    this.rainPoints?.geometry?.dispose();
+    this.rainMat?.dispose();
+    this.motePoints?.geometry?.dispose();
+    this.moteMat?.dispose();
   }
 }

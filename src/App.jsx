@@ -37,6 +37,16 @@ export function App() {
 
   // Fast direct HUD telemetry state
   const [telemetry, setTelemetry] = useState(null);
+  const countdownTimersRef = useRef([]);
+
+  const clearCountdownTimers = useCallback(() => {
+    countdownTimersRef.current.forEach((id) => clearTimeout(id));
+    countdownTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => clearCountdownTimers();
+  }, [clearCountdownTimers]);
 
   // Player controls hook
   const { pollInputs, consumePulse } = usePlayerControls(settings.controls?.keyBindings, {
@@ -50,6 +60,7 @@ export function App() {
 
   // Start Race with Countdown
   const handleStartRace = useCallback((config) => {
+    clearCountdownTimers();
     setRaceConfig(config);
     setGameState(GAME_STATES.COUNTDOWN);
     setCountdownStep(3);
@@ -58,24 +69,28 @@ export function App() {
     audioManager.resume();
     audioManager.playCountdown(3);
 
-    setTimeout(() => {
+    const t1 = setTimeout(() => {
       setCountdownStep(2);
       audioManager.playCountdown(2);
-      setTimeout(() => {
+      const t2 = setTimeout(() => {
         setCountdownStep(1);
         audioManager.playCountdown(1);
-        setTimeout(() => {
+        const t3 = setTimeout(() => {
           setCountdownStep(0); // GO!
           audioManager.playCountdown(0);
           setGameState(GAME_STATES.RACING);
 
-          setTimeout(() => {
+          const t4 = setTimeout(() => {
             setCountdownStep(null);
           }, 900);
+          countdownTimersRef.current.push(t4);
         }, 1000);
+        countdownTimersRef.current.push(t3);
       }, 1000);
+      countdownTimersRef.current.push(t2);
     }, 1000);
-  }, []);
+    countdownTimersRef.current.push(t1);
+  }, [clearCountdownTimers]);
 
   // Handle Race Finish
   const handleFinishRace = useCallback((results) => {

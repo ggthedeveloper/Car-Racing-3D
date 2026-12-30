@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCarPBRMaps } from '../effects/MaterialMaps.js';
 
 export class CarBuilder {
   /**
@@ -32,20 +33,25 @@ export class CarBuilder {
     }
 
     // --- AUTOMOTIVE GRADE PBR MATERIALS ---
+    const { clearcoatRoughnessMap, carbonRoughnessMap } = createCarPBRMaps();
     const paintMaterial = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(primaryColor),
       metalness,
       roughness,
       clearcoat,
       clearcoatRoughness,
+      clearcoatRoughnessMap,
+      envMapIntensity: 1.75,
       reflectivity: 1.0,
       ior: 1.5
     });
 
     const carbonMaterial = new THREE.MeshStandardMaterial({
       color: 0x161619,
-      roughness: 0.42,
-      metalness: 0.65
+      roughnessMap: carbonRoughnessMap,
+      roughness: 0.48,
+      metalness: 0.65,
+      envMapIntensity: 1.25
     });
 
     const trimMaterial = new THREE.MeshStandardMaterial({
@@ -112,6 +118,32 @@ export class CarBuilder {
     bodyGroup.name = 'CarBodyGroup';
     bodyGroup.position.y = wheelRadius * 0.85; // ride height
     root.add(bodyGroup);
+
+    // Contact Ambient Occlusion Shadow Plane under vehicle
+    const aoCanvas = document.createElement('canvas');
+    aoCanvas.width = 128;
+    aoCanvas.height = 256;
+    const aoCtx = aoCanvas.getContext('2d');
+    const aoGrad = aoCtx.createRadialGradient(64, 128, 18, 64, 128, 64);
+    aoGrad.addColorStop(0.0, 'rgba(0,0,0,0.72)');
+    aoGrad.addColorStop(0.6, 'rgba(0,0,0,0.32)');
+    aoGrad.addColorStop(1.0, 'rgba(0,0,0,0)');
+    aoCtx.fillStyle = aoGrad;
+    aoCtx.fillRect(0, 0, 128, 256);
+    const contactAoTex = new THREE.CanvasTexture(aoCanvas);
+    const contactAoMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(carWidth * 1.35, carLength * 1.22),
+      new THREE.MeshBasicMaterial({
+        map: contactAoTex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      })
+    );
+    contactAoMesh.rotation.x = -Math.PI / 2;
+    contactAoMesh.position.y = 0.03;
+    root.add(contactAoMesh);
 
     // 1. Lower Aerodynamic Flat Underbody / Carbon Skidplate
     const floorGeo = new THREE.BoxGeometry(carWidth * 0.94, 0.08, carLength * 0.96);

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { VehiclePhysics } from '../../physics/VehiclePhysics';
 import { CollisionSystem } from '../../physics/CollisionSystem';
 import { CarBuilder } from '../../vehicles/CarBuilder';
@@ -14,6 +15,9 @@ import { ParticleSystem } from '../../effects/ParticleSystem';
 import { SkidmarkSystem } from '../../effects/SkidmarkSystem';
 import { WeatherManager } from '../../effects/WeatherManager';
 import { TimeOfDayManager } from '../../effects/TimeOfDayManager';
+import { HDRISkySystem } from '../../effects/HDRISkySystem';
+import { PostProcessingPipeline } from '../../effects/PostProcessingPipeline';
+import { createShowroomFloorMaps } from '../../effects/MaterialMaps';
 import { TrafficManager } from '../../ai/TrafficManager';
 import { SpeedLinesSystem } from '../../effects/SpeedLinesSystem';
 import { audioManager } from '../../audio/AudioManager';
@@ -93,8 +97,18 @@ function GameCanvasComponent({
     const cameraSystem = new CameraSystem(camera);
     const particleSystem = new ParticleSystem(scene);
     const skidmarkSystem = new SkidmarkSystem(scene);
+    const hdriSkySystem = new HDRISkySystem(scene, renderer);
     const weatherManager = new WeatherManager(scene);
-    const timeOfDayManager = new TimeOfDayManager(scene, dirLight, ambientLight);
+    const timeOfDayManager = new TimeOfDayManager(scene, dirLight, ambientLight, hdriSkySystem);
+    const postProcessing = new PostProcessingPipeline(
+      renderer,
+      scene,
+      camera,
+      container.clientWidth,
+      container.clientHeight,
+      { enableDof: settings.graphics?.quality !== 'LOW' }
+    );
+    let planarReflector = null;
 
     // 2D Speed Lines canvas overlay system
     let speedLinesSystem = null;
@@ -126,9 +140,26 @@ function GameCanvasComponent({
       trackMeshObj = TrackBuilder.buildTrack(currentTrackDef);
       scene.add(trackMeshObj.root);
 
+      const activeWeather = raceConfig?.weather || currentTrackDef.defaultWeather || 'CLEAR';
+      const activeTime = raceConfig?.timeOfDay || currentTrackDef.defaultTime || 'DAY';
       weatherManager.setRoadMaterial(trackMeshObj.roadMaterial);
-      weatherManager.setWeather(raceConfig?.weather || currentTrackDef.defaultWeather || 'CLEAR');
-      timeOfDayManager.setTimeOfDay(raceConfig?.timeOfDay || currentTrackDef.defaultTime || 'DAY');
+      weatherManager.setWeather(activeWeather);
+      timeOfDayManager.setTimeOfDay(activeTime, activeWeather);
+      postProcessing.setColorGrade(activeTime, activeWeather);
+
+      // Wet-surface planar reflector under start/pit straight during Rain/Storm
+      if (['RAIN', 'STORM'].includes(activeWeather) && settings.graphics?.quality !== 'LOW') {
+        const wetReflectorGeo = new THREE.CircleGeometry(140, 48);
+        planarReflector = new Reflector(wetReflectorGeo, {
+          clipBias: 0.003,
+          textureWidth: 512,
+          textureHeight: 512,
+          color: 0x334155,
+        });
+        planarReflector.rotation.x = -Math.PI / 2;
+        planarReflector.position.y = -0.02;
+        scene.add(planarReflector);
+      }
 
       collisionSystem = new CollisionSystem(trackMeshObj.trackData);
       trackManager = new TrackManager(trackMeshObj.trackData, raceConfig?.laps || currentTrackDef.defaultLaps || 3);
@@ -165,18 +196,36 @@ function GameCanvasComponent({
       audioManager.startMusic();
     } else {
       // MENU & GARAGE SHOWROOM
-      timeOfDayManager.setTimeOfDay('DAY');
+      timeOfDayManager.setTimeOfDay('EVENING', 'CLEAR');
       weatherManager.setWeather('CLEAR');
+      postProcessing.setColorGrade('EVENING', 'CLEAR');
 
-      // Showroom floor podium
-      const floorGeo = new THREE.CylinderGeometry(8.0, 8.2, 0.35, 48);
+      // Planar Reflection Showroom Mirror Floor + Brushed Roughness/AO Overlay
+      const mirrorGeo = new THREE.CircleGeometry(8.1, 64);
+      planarReflector = new Reflector(mirrorGeo, {
+        clipBias: 0.003,
+        textureWidth: Math.min(1024, container.clientWidth),
+        textureHeight: Math.min(1024, container.clientHeight),
+        color: 0x4b5563,
+      });
+      planarReflector.rotation.x = -Math.PI / 2;
+      planarReflector.position.y = -0.01;
+      scene.add(planarReflector);
+
+      const { roughnessMap: floorRoughMap, aoMap: floorAoMap } = createShowroomFloorMaps();
+      const floorGeo = new THREE.CylinderGeometry(8.0, 8.2, 0.04, 48);
       const floorMat = new THREE.MeshStandardMaterial({
-        color: 0x111827,
-        roughness: 0.15,
-        metalness: 0.85
+        color: 0x0f172a,
+        roughnessMap: floorRoughMap,
+        aoMap: floorAoMap,
+        aoMapIntensity: 0.85,
+        roughness: 0.25,
+        metalness: 0.85,
+        transparent: true,
+        opacity: 0.42,
       });
       const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-      floorMesh.position.y = -0.18;
+      floorMesh.position.y = 0.0;
       floorMesh.receiveShadow = true;
       scene.add(floorMesh);
 
@@ -214,6 +263,9 @@ function GameCanvasComponent({
       skidmarkSystem,
       weatherManager,
       timeOfDayManager,
+      hdriSkySystem,
+      postProcessing,
+      planarReflector,
       speedLinesSystem,
       trackData: trackMeshObj?.trackData,
       trackManager,
@@ -231,6 +283,7 @@ function GameCanvasComponent({
       camera.aspect = container.clientWidth / container.clientHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(container.clientWidth, container.clientHeight);
+      postProcessing.setSize(container.clientWidth, container.clientHeight);
       if (speedLinesSystem) {
         speedLinesSystem.resize(container.clientWidth, container.clientHeight);
       }
@@ -259,7 +312,10 @@ function GameCanvasComponent({
 
       if (isRacingMode && engine.playerPhysics) {
         if (currentGameState === 'PAUSED') {
-          renderer.render(scene, camera);
+          if (consumePulse('pause')) {
+            onPause();
+          }
+          postProcessing.render();
           return;
         }
 
@@ -391,8 +447,9 @@ function GameCanvasComponent({
           engine.playerPhysics.nitroTier
         );
 
-        // 7. FX: Weather & Lightning
+        // 7. FX: Weather, Volumetric Fog & Particles
         engine.weatherManager.update(dt);
+        engine.hdriSkySystem.update(dt, engine.playerPhysics.position);
         const isRaining = ['RAIN', 'STORM'].includes(engine.weatherManager.currentMode);
         engine.particleSystem.update(dt, engine.camera.position, isRaining);
 
@@ -426,13 +483,14 @@ function GameCanvasComponent({
         engine.playerVisuals?.update(engine.playerPhysics, isNight);
         engine.cameraSystem.update(dt, engine.playerPhysics);
 
-        // Update sunlight shadow position to track player car
+        // Update sunlight shadow position & DoF focus to track player car
         dirLight.position.set(
           engine.playerPhysics.position.x + 80,
           engine.playerPhysics.position.y + 140,
           engine.playerPhysics.position.z + 60
         );
         dirLight.target.position.copy(engine.playerPhysics.position);
+        postProcessing.setFocusDistance(camera.position.distanceTo(engine.playerPhysics.position), true);
 
         // 11. Direct HUD Telemetry Throttle
         telemetryThrottleTimer += dt;
@@ -482,9 +540,12 @@ function GameCanvasComponent({
         camera.lookAt(0, 0.75, 0);
 
         engine.playerVisuals?.update(engine.playerPhysics, false);
+        engine.hdriSkySystem.update(dt, new THREE.Vector3(0, 0, 0));
+        engine.particleSystem.update(dt, camera.position, false);
+        postProcessing.setFocusDistance(camDist, false);
       }
 
-      renderer.render(scene, camera);
+      postProcessing.render();
     };
 
     animId = requestAnimationFrame(gameLoop);
@@ -498,6 +559,26 @@ function GameCanvasComponent({
       engineRef.current?.trafficManager?.cleanup();
       engineRef.current?.aiManager?.cleanup();
       engineRef.current?.playerVisuals?.dispose();
+      particleSystem.dispose();
+      hdriSkySystem.dispose();
+      postProcessing.dispose();
+      if (planarReflector) {
+        planarReflector.geometry?.dispose();
+        planarReflector.dispose?.();
+      }
+
+      scene.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => {
+            ['map', 'roughnessMap', 'aoMap', 'displacementMap', 'clearcoatRoughnessMap', 'emissiveMap'].forEach((k) => {
+              if (m[k]) m[k].dispose?.();
+            });
+            m.dispose?.();
+          });
+        }
+      });
 
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
