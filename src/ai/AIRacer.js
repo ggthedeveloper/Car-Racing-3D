@@ -113,10 +113,10 @@ export class AIRacer {
 
     // Overtake & Traffic avoidance logic
     const allObstacles = [...otherCars, ...(trafficCars || [])];
-    this.evaluateOvertake(carPos, targetSample, allObstacles, trackData.roadWidth);
+    this.evaluateOvertake(carPos, targetSample, allObstacles, trackData.roadWidth, dt);
 
     // Desired target position on the road
-    const effectiveOffset = clamp(this.laneOffset + this.overtakeOffset, -trackData.roadWidth * 0.38, trackData.roadWidth * 0.38);
+    const effectiveOffset = clamp(this.laneOffset + this.overtakeOffset, -trackData.roadWidth * 0.36, trackData.roadWidth * 0.36);
     const targetPoint = targetSample.position.clone().addScaledVector(targetSample.right, effectiveOffset);
 
     // Vector to target point
@@ -126,8 +126,15 @@ export class AIRacer {
     const localTargetX = toTarget.dot(this.physics.right);
     const localTargetZ = toTarget.dot(this.physics.forward);
 
-    // Desired steer angle
-    const targetSteerAngle = Math.atan2(localTargetX, Math.max(2.0, localTargetZ));
+    // Desired steer angle (guard when target is behind car to prevent tight spinning loops)
+    let targetSteerAngle;
+    if (localTargetZ < 0.5) {
+      // Align back toward spline tangent cleanly instead of spinning in place
+      const tangentX = targetSample.tangent.dot(this.physics.right);
+      targetSteerAngle = Math.sign(tangentX || localTargetX || 1) * (this.physics.maxSteerAngle || 0.5);
+    } else {
+      targetSteerAngle = Math.atan2(localTargetX, localTargetZ);
+    }
     const normalizedSteer = clamp(targetSteerAngle / (this.physics.maxSteerAngle || 0.5), -1, 1);
     this.steerSmoothed = damp(this.steerSmoothed, normalizedSteer, 8 * this.skill, dt);
 
@@ -217,12 +224,17 @@ export class AIRacer {
       brake = 0.0;
     }
 
-    // --- 5. RECOVERY FROM STALL OR SPIN ---
-    if (this.physics.speedKmh < 8 && throttle > 0.4) {
+    // --- 5. RECOVERY FROM STALL, WRONG-WAY, OR SPIN ---
+    const headingDot = this.physics.forward.dot(closest.sample.tangent);
+    const isStalledOrWrongWay = (this.physics.speedKmh < 10 && throttle > 0.4) || headingDot < 0.25;
+    if (isStalledOrWrongWay) {
       this.recoverTimer += dt;
-      if (this.recoverTimer > 2.2) {
-        this.physics.rotation.y = Math.atan2(closest.sample.tangent.x, closest.sample.tangent.z);
-        this.physics.velocity.set(0, 0, 0);
+      if (this.recoverTimer > 1.4) {
+        const recoverPos = closest.sample.position.clone().addScaledVector(closest.sample.right, this.laneOffset * 0.5);
+        recoverPos.y += 0.25;
+        const yaw = Math.atan2(closest.sample.tangent.x, closest.sample.tangent.z);
+        this.physics.reset(recoverPos, yaw);
+        this.physics.velocity.copy(closest.sample.tangent).multiplyScalar(12);
         this.recoverTimer = 0;
       }
     } else {
@@ -242,7 +254,7 @@ export class AIRacer {
     this.physics.update(inputs, dt, 1.0, trackData);
   }
 
-  evaluateOvertake(carPos, targetSample, allObstacles, roadWidth) {
+  evaluateOvertake(carPos, targetSample, allObstacles, roadWidth, dt = 0.016) {
     let obstacleAhead = false;
     let obstacleLateral = 0;
     let nearestSpeed = 999;
@@ -284,12 +296,12 @@ export class AIRacer {
     this.nearestObstacleSpeedKmh = obstacleAhead ? nearestSpeed : null;
 
     if (obstacleAhead) {
-      // Swerve into passing lane with smooth damping
+      // Swerve into passing lane with smooth frame-rate-independent damping
       const evadeDir = obstacleLateral >= 0 ? -1 : 1;
       const targetOffset = evadeDir * Math.min(4.5, roadWidth * 0.28);
-      this.overtakeOffset = damp(this.overtakeOffset, targetOffset, 3.8, 0.03);
+      this.overtakeOffset = damp(this.overtakeOffset, targetOffset, 3.8, dt);
     } else {
-      this.overtakeOffset = damp(this.overtakeOffset, 0, 1.8, 0.03);
+      this.overtakeOffset = damp(this.overtakeOffset, 0, 1.8, dt);
     }
   }
 }
