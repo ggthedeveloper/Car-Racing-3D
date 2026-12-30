@@ -112,9 +112,13 @@ export class AIManager {
       const ai = this.racers[i];
       ai.update(dt, trackData, allCars, trafficCars, isRacing);
 
-      // Collisions with barriers
+      // Collisions with barriers, other AI racers, and traffic
       if (this.collisionSystem) {
         this.collisionSystem.resolveTrackBoundaries(ai.physics);
+
+        for (let j = i + 1; j < this.racers.length; j++) {
+          this.collisionSystem.resolveVehicleVehicle(ai.physics, this.racers[j].physics);
+        }
 
         // Collisions with traffic cars
         if (trafficCars && trafficCars.length > 0) {
