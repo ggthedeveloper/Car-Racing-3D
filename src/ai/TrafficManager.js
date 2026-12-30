@@ -22,7 +22,9 @@ export class TrafficManager {
     const stepInterval = Math.floor(samples.length / count);
 
     for (let i = 0; i < count; i++) {
-      const sampleIdx = (i * stepInterval + Math.floor(Math.random() * 8)) % samples.length;
+      // Keep starting grid zone clear (avoid indices near 0 / finish line)
+      const rawIdx = (28 + i * stepInterval + Math.floor(Math.random() * 6)) % samples.length;
+      const sampleIdx = rawIdx < 24 ? rawIdx + 24 : rawIdx;
       const s = samples[sampleIdx];
       const lane = laneOffsets[i % laneOffsets.length];
       const type = types[i % types.length];
@@ -31,7 +33,7 @@ export class TrafficManager {
       const mesh = this.createTrafficMesh(type, color);
       this.scene.add(mesh);
 
-      const cruisingSpeedKmh = 75 + Math.random() * 35; // 75 - 110 km/h
+      const cruisingSpeedKmh = 68 + Math.random() * 28; // 68 - 96 km/h realistic cruising
       const cruisingSpeedMs = cruisingSpeedKmh / 3.6;
 
       const pos = s.position.clone().addScaledVector(s.right, lane);
@@ -46,6 +48,7 @@ export class TrafficManager {
         type,
         mesh,
         sampleIdx,
+        sampleFloat: sampleIdx,
         laneOffset: lane,
         targetLane: lane,
         cruisingSpeed: cruisingSpeedMs,
@@ -58,7 +61,10 @@ export class TrafficManager {
         collisionRadius: type === 'van' ? 1.55 : 1.35,
         nearMissRecorded: false,
         applyCollision: (normal, force) => {
-          // Push traffic car slightly on impact
+          const car = this.trafficCars.find((c) => c.id === `traffic_${i}`);
+          if (car) {
+            car.speed = Math.max(car.cruisingSpeed * 0.45, car.speed - Math.min(8, (force || 0) * 0.4));
+          }
         }
       });
     }
@@ -158,29 +164,40 @@ export class TrafficManager {
     for (let i = 0; i < this.trafficCars.length; i++) {
       const car = this.trafficCars[i];
 
-      // Step along spline
-      const sampleDist = samples[car.sampleIdx].position.distanceTo(samples[(car.sampleIdx + 1) % totalSamples].position);
+      // Recover speed smoothly back toward cruisingSpeed after bumps
+      car.speed = damp(car.speed, car.cruisingSpeed, 1.8, dt);
+      car.speedKmh = car.speed * 3.6;
+
+      // Advance smoothly using continuous floating-point spline index
+      const idx0 = Math.floor(car.sampleFloat) % totalSamples;
+      const idx1 = (idx0 + 1) % totalSamples;
+      const sampleDist = samples[idx0].position.distanceTo(samples[idx1].position);
       const stepFraction = (car.speed * dt) / Math.max(0.5, sampleDist);
 
-      // Advance sample index
-      if (stepFraction >= 1.0) {
-        car.sampleIdx = (car.sampleIdx + Math.floor(stepFraction)) % totalSamples;
-      } else {
-        // Continuous interpolation
-        car.sampleIdx = (car.sampleIdx + 1) % totalSamples;
-      }
+      car.sampleFloat = (car.sampleFloat + stepFraction) % totalSamples;
+      car.sampleIdx = Math.floor(car.sampleFloat) % totalSamples;
 
-      const s = samples[car.sampleIdx];
-      const targetPos = s.position.clone().addScaledVector(s.right, car.laneOffset);
+      const aIdx = car.sampleIdx;
+      const bIdx = (aIdx + 1) % totalSamples;
+      const alpha = car.sampleFloat - Math.floor(car.sampleFloat);
+
+      const sa = samples[aIdx];
+      const sb = samples[bIdx];
+
+      const interpPos = new THREE.Vector3().lerpVectors(sa.position, sb.position, alpha);
+      const interpRight = new THREE.Vector3().lerpVectors(sa.right, sb.right, alpha).normalize();
+      const interpTangent = new THREE.Vector3().lerpVectors(sa.tangent, sb.tangent, alpha).normalize();
+
+      const targetPos = interpPos.addScaledVector(interpRight, car.laneOffset);
       targetPos.y += 0.35;
 
-      car.position.lerp(targetPos, 0.4);
+      car.position.copy(targetPos);
       car.mesh.position.copy(car.position);
 
-      const yaw = Math.atan2(s.tangent.x, s.tangent.z);
+      const yaw = Math.atan2(interpTangent.x, interpTangent.z);
       car.mesh.rotation.y = yaw;
-      car.forward.copy(s.tangent);
-      car.velocity.copy(s.tangent).multiplyScalar(car.speed);
+      car.forward.copy(interpTangent);
+      car.velocity.copy(interpTangent).multiplyScalar(car.speed);
 
       // Reset near miss state when far away from player
       if (playerPos && car.position.distanceToSquared(playerPos) > 100) {
